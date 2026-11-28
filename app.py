@@ -165,6 +165,29 @@ def detect_department(text):
     return next(iter(found)) if len(found) == 1 else None
 
 
+_PRESALE_SCOPE = re.compile(
+    r'(?<![-\w])пресейл(?:а|е|у|ом)?(?![-\w])|\bпресейлов\w*\s+(?:деятельност|регламент|процесс)',
+    re.I)
+_RFI = re.compile(r'\b(?:rfi|request\s+for\s+information)\b', re.I)
+
+
+def security_presale_scope(question, department):
+    return department == 'security' and bool(_PRESALE_SCOPE.search(question))
+
+
+def presale_exception_candidates(index, document_ids, question):
+    if not re.search(r'исключени|в как(?:их|ом) случа|без согласован', question, re.I):
+        return []
+    terms = [entry['term'] for entry in find_terms(question)]
+    if len(terms) < 2:
+        return []
+    hits = index.point_hits(None, document_ids, max(terms, key=len))
+    return [dict(hit, candidate_only=True) for hit in hits
+            if re.search(r'\b(?:кроме|за исключением)\b', hit['literal_excerpt'], re.I)
+            and all(re.search(r'\b' + re.escape(term) + r'\b', hit['literal_excerpt'], re.I)
+                    for term in terms)]
+
+
 def diversify_departments(results, limit):
     """Keep a close-scoring representative of each department in the results.
 
@@ -195,6 +218,7 @@ def run_search(question, status_filter, department='all', limit=5, include_cover
     # The date is part of the key because documents can become effective at midnight.
     today = date.today().isoformat()
     allowed = permitted_hashes()
+    presale = security_presale_scope(question, department) and not requested_literal(question)
     with INDEX_LOCK:
         with connect() as db:
             # A read transaction makes the revision and the documents part of
@@ -203,7 +227,7 @@ def run_search(question, status_filter, department='all', limit=5, include_cover
             revision = db.execute('SELECT revision FROM documents_revision WHERE id = 1').fetchone()['revision']
             allowed_key = tuple(sorted(allowed)) if allowed is not None else None
             source_key = (str(DB_PATH), allowed_key, revision)
-            cache_key = (str(DB_PATH), status_filter, department, allowed_key, today, revision)
+            cache_key = (str(DB_PATH), status_filter, (department, presale), allowed_key, today, revision)
             for old_key in list(INDEX_CACHE):
                 if (old_key[0], old_key[3], old_key[-2], old_key[-1]) != (str(DB_PATH), allowed_key, today, revision):
                     del INDEX_CACHE[old_key]
@@ -240,6 +264,8 @@ def run_search(question, status_filter, department='all', limit=5, include_cover
                 )]
                 if department != 'all':
                     docs = [row for row in docs if detect_department(row['title'] + ' ' + row['name']) == department]
+                if presale:
+                    docs = [row for row in docs if 'пресейл' in row['title'].casefold()]
         if snapshot is None:
             searchable = []
             metadata = {}
@@ -272,6 +298,17 @@ def run_search(question, status_filter, department='all', limit=5, include_cover
                            if not title or (doc['title'] or '').casefold() == title.casefold()}
             results = index.point_hits(number, allowed_ids, phrase)
             searched_ids = allowed_ids
+        elif not literal_request and department != 'all' and _RFI.search(question):
+            # A nearby project step cannot substantiate an RFI rule. Only send the
+            # numbered provision that actually mentions the requested instrument.
+            results = []
+            seen = set()
+            for phrase in ('RFI', 'Request for Information'):
+                for hit in index.point_hits(None, searched_ids, phrase):
+                    key = (hit['document_id'], hit['literal_excerpt'])
+                    if _RFI.search(hit['literal_excerpt']) and key not in seen:
+                        seen.add(key)
+                        results.append(dict(hit, candidate_only=True))
         else:
             shared = index.shared_assignment(question) if model_candidates and department == 'all' else []
             intake = index.intake_deadline() if department == 'security' and asks_calendar_intake(question) else []
@@ -283,16 +320,14 @@ def run_search(question, status_filter, department='all', limit=5, include_cover
                     qualified = [dict(match, qualified_condition=True)]
             matched = []
             if model_candidates and department != 'all' and os.environ.get('ASSISTANT_EXTRACTIVE_QWEN') == '1':
-                docs = metadata.keys()
-                if re.search(r'^(?:на|в) пресейле ИБ\b', question, re.I):
-                    docs = {key for key,(doc,_) in metadata.items() if 'пресейл' in doc['title'].casefold()}
-                matched = index.matching_provision(question, docs)
+                matched = index.matching_provision(question, metadata.keys())
             # A partial premise cannot promote a source to a unique operational answer.
             # Keep the ordinary search and verifier, then qualify any verified citation to that rule.
             partial = matched[0] if matched and matched[0].get('additional_condition') else None
             if partial:
                 matched = []
-            results = shared or intake or matched or duties or qualified or ranked_results(index, metadata, question, department, search_limit)
+            exceptions = presale_exception_candidates(index, searched_ids, question) if presale else []
+            results = exceptions or shared or intake or matched or duties or qualified or ranked_results(index, metadata, question, department, search_limit)
             subjects = process_subjects(question)
             if (subjects and model_candidates and department != 'all' and not requested_literal(question)
                     and not any(all(term in c['quote'].casefold() for term in subjects)
@@ -1031,6 +1066,10 @@ class Handler(BaseHTTPRequestHandler):
             payload['results'] = []
             payload['model_answer'] = {'status':'support','method':'rule',
                 'message':'Сообщение не содержит понятного вопроса о процессе. Обратитесь в службу поддержки компании и опишите ситуацию.'}
+            return payload
+        if not results and security_presale_scope(question, department) and _RFI.search(question):
+            payload['model_answer'] = {'status':'insufficient', 'method':'rule', 'route':'quality',
+                'message':'В выбранном регламенте пресейла Дирекции ИБ не удалось подтвердить правило о RFI. Обратитесь в службу качества.'}
             return payload
         if not results and requests_email_address(question) and not (requested_literal(question) or requested_point(question) or scoped_quotation(question)):
             payload['model_answer'] = {'status':'insufficient','method':'rule','route':'quality',

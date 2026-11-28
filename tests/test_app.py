@@ -70,6 +70,32 @@ class AppIntegrationTests(unittest.TestCase):
     def set_incoming(self, enabled):
         return self.request('POST', '/api/settings/incoming-mail', json.dumps({'enabled': enabled}).encode(), {'Content-Type': 'application/json'})
 
+    def test_presale_rfi_does_not_borrow_project_or_other_department_rules(self):
+        self.upload('presale.txt', '1.1. ПА готовит предложение.',
+                    title='Пресейловая деятельность Дирекции ИБ')
+        self.upload('project.txt', '1.1. В проекте оформляют RFI.',
+                    title='Проектная деятельность Дирекции ИБ')
+        self.upload('other.txt', '2.4. Для RFI допускается бюджетная оценка.',
+                    title='Проектная деятельность ДБРЦТ')
+        for question in ('В каком случае при пресейле Дирекции ИБ можно не оформлять RFI?',
+                         'В пресейловой деятельности ИБ можно пропустить Request for Information?'):
+            with self.subTest(question=question):
+                status, response = self.search(question=question, generate_model=True)
+                self.assertEqual(status, 200)
+                self.assertEqual(response['coverage']['searched_documents'], 1)
+                self.assertEqual(response['results'], [])
+                self.assertEqual(response['model_answer']['route'], 'quality')
+        hits, coverage = app.run_search('Что сказано про RFI в проекте ИБ?', 'all', 'security',
+                                        include_coverage=True)
+        self.assertEqual(coverage['searched_documents'], 2)
+        self.assertEqual([hit['name'] for hit in hits], ['project.txt'])
+        hits = app.run_search('Какое исключение для RFI в ДБРЦТ?', 'all', 'dbrct')
+        self.assertEqual([hit['citations'][0]['number'] for hit in hits], ['2.4'])
+        self.upload('supplement.txt', '3.1. На пресейле готовят Request for Information.',
+                    title='Регламент пресейла Дирекции ИБ')
+        hits = app.run_search('Когда готовят RFI на пресейле ИБ?', 'all', 'security')
+        self.assertEqual([hit['name'] for hit in hits], ['supplement.txt'])
+
     def test_employee_channel_is_separate_and_off_by_default(self):
         path = '/api/settings/employee-mail'
         self.assertEqual(json.loads(self.request('GET',path)[1]), {'enabled':False})
