@@ -1,0 +1,9 @@
+.jury-login {max-width:38rem;margin:10vh auto;padding:2rem;font:1.1rem/1.6 system-ui;color:#173d32;background:#f5f6f2;border-radius:1rem}
+.jury-login input,.jury-login button {display:block;padding:.65rem;margin-top:.7rem;font:inherit}
+html[data-jury] :is(#choose-file,#choose-batch,.file-hint,.document-actions){display:none}
+.jury-controls{margin:1rem 0;padding:.9rem;border:1px solid #b9c8bc;border-radius:.75rem}
+.jury-controls summary{cursor:pointer;font-weight:600}
+.jury-controls label,.jury-controls p{display:block;margin:.65rem 0}
+.jury-controls :is(input,select,textarea){display:block;box-sizing:border-box;width:100%;padding:.5rem;margin:.25rem 0;font:inherit}
+.jury-controls button{margin:.3rem .3rem .3rem 0}
+.jury-controls blockquote,.mail-reply p,#model-answer p{white-space:pre-wrap;overflow-wrap:anywhere}

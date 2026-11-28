@@ -42,16 +42,17 @@ SOURCE_CACHE = {}
 META_COLUMNS = {'title': "TEXT NOT NULL DEFAULT ''", 'version': "TEXT NOT NULL DEFAULT ''", 'status': "TEXT NOT NULL DEFAULT 'unknown'", 'effective_from': "TEXT NOT NULL DEFAULT ''", 'effective_until': "TEXT NOT NULL DEFAULT ''", 'owner': "TEXT NOT NULL DEFAULT ''", 'source_url': "TEXT NOT NULL DEFAULT ''", 'original': 'BLOB', 'sections_json': "TEXT NOT NULL DEFAULT ''", 'content_sha256': 'TEXT'}
 
 
-def connect():
+def connect(path=None):
+    path = path or DB_PATH
     # Restrict newly created local data; never change permissions on existing files.
-    DB_PATH.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     try:
-        fd = os.open(DB_PATH, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     except FileExistsError:
         pass
     else:
         os.close(fd)
-    db = sqlite3.connect(DB_PATH, timeout=15)
+    db = sqlite3.connect(path, timeout=15)
     db.row_factory = sqlite3.Row
     db.execute('PRAGMA secure_delete = ON')
     return db
@@ -930,9 +931,12 @@ class Handler(BaseHTTPRequestHandler):
                 except (BrokenPipeError, ConnectionResetError):
                     pass
             return
-        payload = prepare(lambda *_: None)
+        payload = prepare(self.search_status)
         safely_record_model_usage(payload, generate_model)
         self.json_response(200, payload)
+
+    def search_status(self, kind, data):
+        pass  # The ordinary JSON endpoint returns only the final result.
 
     @staticmethod
     def _apply_supplement(payload, question, clarification):

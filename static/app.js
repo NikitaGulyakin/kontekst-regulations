@@ -113,7 +113,7 @@ function showUnverifiedReplies(container, data) {
     const message = element('article', 'mail-reply');
     message.append(element('strong', '', 'Утверждённое разъяснение службы качества'), element('p', '', a.text));
     const source = element('a', 'answer-citation', a.title + ', п. ' + a.point);
-    source.href = safeOriginalURL(a.source_url) || '/api/documents/' + a.document_id + '/file';
+    source.href = approvedPointURL(a) || '/api/documents/' + a.document_id + '/file';
     message.append(source);
     container.append(message);
     return;
@@ -173,6 +173,28 @@ async function request(url, options = {}) {
 }
 
 async function searchStream(body, onStatus) {
+  if (document.documentElement.dataset.jury) {
+    const id = crypto.randomUUID().replaceAll('-', '');
+    const controller = new AbortController();
+    let timer;
+    async function progress() {
+      try {
+        const res = await fetch('/jury/progress/'+id, {signal:controller.signal});
+        if (res.ok) {
+          const state=await res.json();
+          if (state.message && !controller.signal.aborted) onStatus(state.message);
+        }
+      } catch (_) { /* The search request independently reports the final result. */ }
+      if (!controller.signal.aborted) timer=setTimeout(progress,800);
+    }
+    timer=setTimeout(progress,800);
+    try {
+      return await request('/api/search', {method:'POST', headers:{'Content-Type':'application/json','X-Search-Id':id}, body:JSON.stringify(body)});
+    } finally {
+      clearTimeout(timer);
+      controller.abort();
+    }
+  }
   const response = await fetch('/api/search-stream', {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
   });
@@ -245,7 +267,7 @@ function renderModelAnswer(answer) {
     $('#model-heading').textContent = 'Утверждённое дополнение службы качества';
     body.append(element('p', '', answer.text));
     const source = element('a', 'answer-citation', answer.title + ', п. ' + answer.point);
-    source.href = safeOriginalURL(answer.source_url) || '/api/documents/' + answer.document_id + '/file';
+    source.href = approvedPointURL(answer) || '/api/documents/' + answer.document_id + '/file';
     body.append(source);
     $('#model-notice').textContent = 'Согласовал(а) ' + answer.reviewer + ' · ' + answer.approved_at.slice(0, 10);
     return;
@@ -332,6 +354,12 @@ function statusElement(doc) {
     [label, css] = ['Ещё не действует · даты указаны вручную', 'unknown'];
   }
   return element('span', `doc-status ${css}`, label);
+}
+
+function approvedPointURL(answer) {
+  return document.documentElement.dataset.jury
+    ? '/jury/source/' + encodeURIComponent(answer.approval_id)
+    : safeOriginalURL(answer.source_url);
 }
 
 function safeOriginalURL(value) {
@@ -633,6 +661,9 @@ function noResultsActions(question, list, department = 'all', autoQuality = fals
           finally { check.disabled = false; }
         });
         wrapper.append(check, replyMessages);
+        if (document.documentElement.dataset.jury) {
+          document.dispatchEvent(new CustomEvent('jury-ticket', {detail:{id, wrapper, check}}));
+        }
       }
     } catch (error) {
       outcome.textContent = error.status === 503 ? error.message : `Не удалось подтвердить состояние обращения Q-${id}. Проверьте почту перед повторной отправкой.`;
@@ -763,7 +794,7 @@ $('#search-form').addEventListener('submit', async (event) => {
       if (scope === 'regulations' && !completeSearch) {
         list.append(element('p', 'results-note', 'Автоматически письмо не отправлено: поиск охватил не все загруженные документы. Измените фильтры или отправьте вопрос вручную.'));
       }
-      noResultsActions(data.corporate_question || question, list, selectedDepartment, scope === 'regulations' && completeSearch, '', data.model_answer?.route === 'quality');
+      noResultsActions(data.corporate_question || question, list, selectedDepartment, scope === 'regulations' && completeSearch, clarificationContext, data.model_answer?.route === 'quality');
     }
     results.forEach((result, index) => {
       const card = element('article', 'result-card');
@@ -838,11 +869,11 @@ $('#search-form').addEventListener('submit', async (event) => {
       list.append(card);
     });
     if (results.length && data.model_answer?.route === 'quality') {
-      noResultsActions(data.corporate_question || question, list, selectedDepartment, false, '', true);
+      noResultsActions(data.corporate_question || question, list, selectedDepartment, false, clarificationContext, true);
     } else if (results.length && !data.clarification) {
       const help = element('details', 'scope-check');
       help.append(element('summary', '', 'Не нашли ответ среди фрагментов?'));
-      noResultsActions(data.corporate_question || question, help, selectedDepartment);
+      noResultsActions(data.corporate_question || question, help, selectedDepartment, false, clarificationContext);
       list.append(help);
     }
     $('#results-section').hidden = false;
