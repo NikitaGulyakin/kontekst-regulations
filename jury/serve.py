@@ -103,6 +103,11 @@ def clean(payload):
 
 
 class Handler(app.Handler):
+    # This SMTP server stores messages inside the current jury session and has no relay.
+    @staticmethod
+    def allowed_employee(address):
+        return address not in (BOT, QUALITY)
+
     def end_headers(self):
         self.send_header('Referrer-Policy','no-referrer')
         self.send_header('X-Frame-Options','DENY')
@@ -274,8 +279,10 @@ class Handler(app.Handler):
             ans = quality_supplements.for_request(db,rid)
             if not ans:
                 raise ValueError('Регламент утратил актуальность.')
+        with database() as db:
+            delivery = employee_mail.send_chat_approval(db, rid, ans, SessionSMTP.from_environment, self.allowed_employee)
         self.followups(rid)
-        return self.json_response(200,{'approved_answer':ans})
+        return self.json_response(200,{'approved_answer':ans, 'chat_mail':delivery})
 
     def internal_api(self,path,body):
         req = Request('http://'+local+'/api/'+path,None if body is None else json.dumps(body).encode(),
@@ -307,9 +314,10 @@ class Handler(app.Handler):
             employee_mail.process_queue(db,SessionSMTP.from_environment(),{EMPLOYEE},self.internal_api)
             employee_mail.process_followups(db,SessionSMTP.from_environment(),{EMPLOYEE},self.internal_api)
         with sqlite3.connect(servers['SMTP'].path) as inbox:
-            rows=inbox.execute('SELECT raw FROM messages WHERE account=? AND dest=? ORDER BY id DESC LIMIT 15',(session.get(),EMPLOYEE)).fetchall()
+            rows=inbox.execute("SELECT raw FROM messages WHERE account=? AND (dest=? OR mid LIKE '<chat-quality.%') ORDER BY id DESC LIMIT 15",
+                               (session.get(),EMPLOYEE)).fetchall()
         messages = [BytesParser(policy=policy.default).parsebytes(row[0]) for row in rows]
-        return self.json_response(200,{'letters':[{'text':m.get_content().strip(),'id':str(m['Message-ID'])} for m in messages]})
+        return self.json_response(200,{'letters':[{'text':m.get_content().strip(),'id':str(m['Message-ID']), 'to':str(m['To'])} for m in messages]})
 
 
 if __name__=='__main__':

@@ -6,7 +6,6 @@ from email import policy
 from email.message import EmailMessage
 from email.parser import BytesParser
 from email.utils import formatdate, getaddresses
-import fcntl
 import hashlib
 from html.parser import HTMLParser
 import imaplib
@@ -261,6 +260,62 @@ def respond(letter, previous, api=local_api):
     return dict(answer=answer,step=next_step,question=question,context=context,department=department,ticket=ticket)
 
 
+def setup_chat_notifications(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS chat_notifications (
+        ticket TEXT PRIMARY KEY, recipient TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'waiting')""")
+
+
+def allowed_employee(address):
+    return address in {s.strip().casefold() for s in os.environ.get('EMPLOYEE_MAIL_ALLOW', '').split(',')}
+
+
+def chat_recipient(payload):
+    enabled = payload.get('notify_by_email', False)
+    if not isinstance(enabled, bool):
+        raise ValueError('Проверьте выбор отправки по почте.')
+    if not enabled:
+        return ''
+    address = payload.get('notification_email')
+    if not isinstance(address, str) or len(address) > 254 or not _MAIL.fullmatch(address):
+        raise ValueError('Укажите один корректный адрес сотрудника.')
+    return address.casefold()
+
+
+def send_chat_approval(db, ticket, answer, configuration, allowed):
+    """Reserve the delivery before SMTP. A second approval cannot send another copy."""
+    setup_chat_notifications(db)
+    row = db.execute("SELECT recipient FROM chat_notifications WHERE ticket=? AND state='waiting'", (ticket,)).fetchone()
+    if not row or not answer or answer.get('status') != 'approved':
+        return
+    recipient = row['recipient']
+    if not allowed(recipient):
+        return 'unavailable'
+    if db.execute("SELECT value FROM app_settings WHERE key='employee_mail_enabled'").fetchone()[0] != '1':
+        return 'unavailable'
+    try:
+        smtp = configuration()
+    except ValueError:
+        return 'unavailable'
+    msg = EmailMessage()
+    msg['From'], msg['To'] = smtp.sender, recipient
+    msg['Subject'] = 'Утверждённый ответ по обращению Q-' + ticket
+    msg['Date'] = formatdate(localtime=True)
+    msg['Message-ID'] = '<chat-quality.' + ticket + '@' + smtp.sender.split('@')[1] + '>'
+    msg['Auto-Submitted'] = 'auto-replied'
+    msg.set_content(render_internal({'model_answer': answer})[0])
+    with db:
+        claimed = db.execute("UPDATE chat_notifications SET state='sending' WHERE ticket=? AND state='waiting'", (ticket,))
+    if not claimed.rowcount:
+        return
+    try:
+        state = deliver(smtp, msg)
+    except (OSError, ValueError):
+        state = 'uncertain'
+    with db:
+        db.execute("UPDATE chat_notifications SET state=? WHERE ticket=?", (state, ticket))
+    return state
+
+
 def setup(db):
     db.row_factory=sqlite3.Row
     db.executescript('''CREATE TABLE IF NOT EXISTS cursor(mailbox TEXT PRIMARY KEY, validity TEXT, uid INTEGER);
@@ -381,6 +436,7 @@ def process_followups(db, smtp, employees, api=local_api, send=deliver):
 
 
 def main():
+    import fcntl
     parser=argparse.ArgumentParser(description='Почтовый канал корпоративного ассистента')
     parser.add_argument('--once',action='store_true',help='Один цикл приёма и ответа')
     parser.add_argument('--status',action='store_true',help='Число писем по состоянию обработки')

@@ -12,6 +12,19 @@ let previousQuestion = '';
 let clarificationContext = '';
 let modelPreferenceInitialized = false;
 
+function updateApprovalCopy() {
+  const enabled = $('#approval-copy').checked;
+  $('#approval-address').hidden = !enabled;
+  $('#approval-email').disabled = !enabled;
+  $('#approval-email').required = enabled;
+}
+$('#approval-copy').addEventListener('change', updateApprovalCopy);
+if (document.documentElement.dataset.jury) {
+  $('#approval-help').textContent = 'На стенде используйте тестовый адрес. Копия появится в разделе «Почта сотрудника на стенде» с указанным получателем. Внешней доставки со стенда нет.';
+  $('#approval-email').placeholder = 'employee@jury.invalid';
+}
+updateApprovalCopy();
+
 function restoreSettings() {
   try {
     const saved = JSON.parse(localStorage.getItem('context-search-settings-v1') || '{}');
@@ -627,11 +640,19 @@ function noResultsActions(question, list, department = 'all', autoQuality = fals
   const id = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
   yes.addEventListener('click', async () => {
     yes.disabled = no.disabled = unsure.disabled = true;
+    const notifyByEmail = $('#approval-copy').checked;
+    const address = $('#approval-email');
+    if (notifyByEmail && !address.reportValidity()) {
+      yes.disabled = no.disabled = unsure.disabled = false;
+      buttons.hidden = false;
+      return;
+    }
+    const recipient = notifyByEmail ? address.value.trim() : '';
     outcome.textContent = 'Направляю обращение в службу качества…';
     try {
       const data = await request('/api/quality-requests', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({id, question, context: [department === 'all' ? '' : 'Подразделение: ' + ({dbrct:'ДБРЦТ', security:'Дирекция ИБ', technical:'Техническая дирекция'}[department] || ''), extraContext ? 'Уточнение пользователя: ' + extraContext : ''].filter(Boolean).join('\n')}),
+        body: JSON.stringify({id, question, notify_by_email:notifyByEmail, notification_email:recipient, context: [department === 'all' ? '' : 'Подразделение: ' + ({dbrct:'ДБРЦТ', security:'Дирекция ИБ', technical:'Техническая дирекция'}[department] || ''), extraContext ? 'Уточнение пользователя: ' + extraContext : ''].filter(Boolean).join('\n')}),
       });
       const item = data.request || {};
       const number = 'Q-' + id;
@@ -643,6 +664,12 @@ function noResultsActions(question, list, department = 'all', autoQuality = fals
       };
       outcome.textContent = messages[item.status] || 'Не удалось определить статус письма. Проверьте почту перед повторной отправкой.';
       if (['accepted', 'uncertain', 'sending'].includes(item.status)) {
+        outcome.textContent += recipient ? ' Утверждённый ответ будет доступен в чате. Вы запросили копию на ' + recipient + '.' : ' Утверждённый ответ будет доступен в чате.';
+        if (notifyByEmail && address.value.trim() === recipient) {
+          $('#approval-copy').checked = false;
+          address.value = '';
+          updateApprovalCopy();
+        }
         const check = element('button', 'secondary-button', 'Проверить ответ по почте');
         const replyMessages = element('div', 'mail-replies');
         check.type = 'button';
@@ -666,7 +693,11 @@ function noResultsActions(question, list, department = 'all', autoQuality = fals
         }
       }
     } catch (error) {
-      outcome.textContent = error.status === 503 ? error.message : `Не удалось подтвердить состояние обращения Q-${id}. Проверьте почту перед повторной отправкой.`;
+      if (error.status === 400 || error.status === 503) {
+        buttons.hidden = false;
+        yes.disabled = no.disabled = unsure.disabled = false;
+      }
+      outcome.textContent = [400,503].includes(error.status) ? error.message : `Не удалось подтвердить состояние обращения Q-${id}. Проверьте почту перед повторной отправкой.`;
     }
   });
   buttons.append(yes, no, unsure);

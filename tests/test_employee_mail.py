@@ -60,6 +60,26 @@ class MailFlow(unittest.TestCase):
         mail.collect(self.db,IMAP,BOT,{EMP},self.box)
         mail.process_queue(self.db,SMTP,{EMP},api,self.send)
 
+    def test_chat_copy_only_after_approval_and_once(self):
+        mail.setup_chat_notifications(self.db)
+        self.db.execute('CREATE TABLE app_settings(key TEXT, value TEXT)')
+        self.db.execute("INSERT INTO app_settings VALUES ('employee_mail_enabled','1')")
+        self.db.execute('INSERT INTO chat_notifications(ticket,recipient) VALUES(?,?)', ('t',EMP))
+        answer = dict(status='approved', text='Строка 1.\nСтрока 2.', point='23.1', title='Регламент',
+                      source_url='', reviewer='Служба качества', approved_at='2026-11-28')
+        def notify(ticket, reply):
+            return mail.send_chat_approval(self.db, ticket, reply, lambda: SMTP, {EMP}.__contains__)
+        with patch('employee_mail.deliver', side_effect=self.send):
+            notify('t', {'status':'unverified'})
+            notify('no-consent', answer)
+            self.assertFalse(self.sent)
+            self.assertEqual(notify('t', answer), 'accepted')
+            notify('t', answer)
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(self.sent[0]['To'], EMP)
+        self.assertIn(answer['text'], self.sent[0].get_content())
+        self.assertIn('23.1', self.sent[0].get_content())
+
     def test_two_mail_turns_and_literal_source(self):
         calls=[]
         def chat(path,req):

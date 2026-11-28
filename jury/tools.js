@@ -52,6 +52,8 @@ function addEditor(id, parent, check, example=false) {
     const data=await postJury('/jury/ticket/'+id+'/approve',{document:doc.value,point:point.value.trim()});
     showUnverifiedReplies(preview,data);
     status.textContent='Полученный текст утверждён. Повторите исходный вопрос с тем же подразделением.';
+    if(data.chat_mail)status.textContent+=data.chat_mail==='accepted'
+      ? ' Копия принята почтовым сервером.' : ' Отправка почтовой копии не подтверждена.';
     check?.click();
   });
   const preview=element('div','mail-replies');
@@ -79,9 +81,13 @@ async function letters(send){
     const result=await postJury('/jury/letter',{text:send?$('#letter-text').value.trim():'',parent:$('#letter-thread').checked?lastLetter:''});
     target.replaceChildren();
     if(send)$('#letter-text').value='';
-    lastLetter=result.letters[0]?.id||'';
-    if(!lastLetter)target.textContent='Входящих писем пока нет.';
-    for(const letter of result.letters)target.append(element('blockquote','',letter.text));
+    lastLetter=result.letters.find(letter=>letter.to==='employee@jury.invalid')?.id||'';
+    $('#letter-thread').disabled=!lastLetter;
+    if(!lastLetter)$('#letter-thread').checked=false;
+    if(!result.letters.length)target.textContent='Входящих писем пока нет.';
+    for(const letter of result.letters){
+      target.append(element('small','','Кому: '+letter.to),element('blockquote','',letter.text));
+    }
   }catch(e){target.textContent=e.message;}
   finally{buttons.forEach(b=>b.disabled=false);}
 }

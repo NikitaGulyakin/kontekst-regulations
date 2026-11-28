@@ -582,6 +582,30 @@ class AppIntegrationTests(unittest.TestCase):
         status, _, _ = self.request('POST', '/api/quality-requests', json.dumps(payload, ensure_ascii=False).encode(), {'Content-Type':'application/json'})
         self.assertEqual(status, 409)
 
+    def test_chat_email_requires_explicit_consent_and_preserves_ticket_choice(self):
+        def submit(ticket, **fields):
+            data = dict(id=ticket, question='Кто отвечает за проверку?', **fields)
+            return self.request('POST', '/api/quality-requests', json.dumps(data).encode(),
+                                {'Content-Type':'application/json'})[0]
+        with patch.dict(os.environ, {'EMPLOYEE_MAIL_ALLOW':'employee@example.test'}), \
+                patch('app.MailConfig.from_environment', return_value=object()), \
+                patch('app.send_question', return_value='accepted') as sender:
+            self.assertEqual(submit('a'*32, notification_email='employee@example.test'), 201)
+            self.assertEqual(submit('b'*32, notify_by_email=True, notification_email='employee@example.test'), 400)
+            with app.connect() as db:
+                db.execute("UPDATE app_settings SET value='1' WHERE key='employee_mail_enabled'")
+            for invalid in ('', 'bad', 'other@example.test', 'a@b.test\r\nCc: c@d.test'):
+                self.assertEqual(submit('b'*32, notify_by_email=True, notification_email=invalid), 400)
+            opt_in = dict(notify_by_email=True, notification_email='employee@example.test')
+            self.assertEqual(submit('b'*32, **opt_in), 201)
+            self.assertEqual(submit('b'*32, **opt_in), 200)
+            self.assertEqual(submit('b'*32), 409)
+            self.assertEqual(submit('a'*32, **opt_in), 409)
+            self.assertEqual(sender.call_count, 2)
+        with app.connect() as db:
+            self.assertEqual([tuple(row) for row in db.execute('SELECT ticket, recipient FROM chat_notifications')],
+                             [('b'*32, 'employee@example.test')])
+
     def test_quality_ambiguous_error_is_not_retried(self):
         payload = {'id':'c'*32, 'question':'Вопрос по регламенту'}
         with patch('app.MailConfig.from_environment', return_value=object()), patch('app.send_question', side_effect=OSError('unknown')) as sender:

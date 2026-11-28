@@ -24,6 +24,7 @@ from quality_inbox import InboxConfig, InboxConfigurationError, InboxError, fetc
 from corpus_policy import CorpusConfigurationError, permitted_hashes
 import legal_search
 import quality_supplements
+import employee_mail
 import local_model
 from responsibility import scoped_role_wording
 from glossary import find_terms, rewrite_query
@@ -78,6 +79,7 @@ def init_db():
         db.execute('CREATE TABLE IF NOT EXISTS quality_requests (id TEXT PRIMARY KEY, question TEXT NOT NULL, context TEXT NOT NULL, created_at TEXT NOT NULL, status TEXT NOT NULL)')
         db.execute('CREATE TABLE IF NOT EXISTS quality_replies (request_id TEXT NOT NULL, digest TEXT NOT NULL, body TEXT NOT NULL, received_at TEXT NOT NULL, status TEXT NOT NULL, PRIMARY KEY (request_id, digest))')
         quality_supplements.setup(db)
+        employee_mail.setup_chat_notifications(db)
         db.execute('CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
         db.execute("INSERT OR IGNORE INTO app_settings (key, value) VALUES ('incoming_mail_enabled', '0'), ('employee_mail_enabled', '0')")
         db.execute('''CREATE TABLE IF NOT EXISTS model_usage_daily (
@@ -762,6 +764,8 @@ class Handler(BaseHTTPRequestHandler):
                                             'code': 'duplicate', 'existing_document': dict(duplicate)})
         self.json_response(201, {'document': doc})
 
+    allowed_employee = staticmethod(employee_mail.allowed_employee)
+
     def create_quality_request(self):
         if not self.headers.get('Content-Type', '').lower().startswith('application/json'):
             raise ValueError('Некорректный формат запроса.')
@@ -779,18 +783,28 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(context, str) or len(context) > 12000:
             raise ValueError('Контекст обращения слишком длинный.')
         question, context = question.strip(), context.strip()
+        recipient = employee_mail.chat_recipient(payload)
         # Atomic reservation prevents simultaneous retries from sending twice.
         with connect() as db:
             db.execute('BEGIN IMMEDIATE')
+            employee_mail.setup_chat_notifications(db)  # Also migrate existing jury sessions.
             existing = db.execute('SELECT id, question, context, created_at, status FROM quality_requests WHERE id=?', (request_id,)).fetchone()
             if existing:
-                if existing['question'] != question or existing['context'] != context:
+                saved = db.execute('SELECT recipient FROM chat_notifications WHERE ticket=?', (request_id,)).fetchone()
+                if (existing['question'] != question or existing['context'] != context
+                        or (saved['recipient'] if saved else '') != recipient):
                     return self.error_json(409, 'Номер обращения уже используется для другого вопроса.')
                 return self.json_response(200, {'request': {k: existing[k] for k in ('id','created_at','status')}})
             try:
                 config = MailConfig.from_environment()
             except MailConfigurationError:
                 return self.error_json(503, 'Почта службы качества не настроена. Письмо не отправлено.')
+            if recipient:
+                if not self.allowed_employee(recipient):
+                    return self.error_json(400, 'Адрес не входит в список ящиков сотрудников. Проверьте адрес или отключите копию.')
+                if db.execute("SELECT value FROM app_settings WHERE key='employee_mail_enabled'").fetchone()[0] != '1':
+                    return self.error_json(400, 'Почтовый канал сотрудников выключен. Включите канал или отключите копию.')
+                db.execute('INSERT INTO chat_notifications(ticket,recipient) VALUES(?,?)', (request_id, recipient))
             created_at = datetime.now(timezone.utc).isoformat()
             db.execute('INSERT INTO quality_requests (id, question, context, created_at, status) VALUES (?, ?, ?, ?, ?)',
                        (request_id, question, context, created_at, 'sending'))
