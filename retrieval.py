@@ -379,12 +379,20 @@ def formalization_deadline(quote, subject):
 
 def requested_point(query):
     """Recognize requests to read a numbered point, optionally in a named regulation."""
-    match = re.fullmatch(
-        r'(?:откройте|покажите|процитируйте|нужен текст|что (?:написано|сказано) в|какое (?:правило|требование) (?:установлено|содержится|описано) в) '
-        r'(?:пункт(?:а|е)?|п\.)\s*(\d{1,3}(?:\.\d{1,3}){1,4})'
-        r'(?: (?:регламента|в регламенте) «([^«»]{1,200})»)?[?!.]?',
-        strip_polite_intro(query).strip(), re.I)
-    return (match[1], match[2] or '') if match else None
+    point = r'(?:пункт(?:а|е)?|п\.)\s*(?P<number>\d{1,3}(?:\.\d{1,3}){1,4})'
+    title = r'(?: (?:регламента|в регламенте) «(?P<title>[^«»]{1,200})»)?'
+    read = (r'(?:откройте|покажите|процитируйте|нужен текст|'
+            r'(?:можно (?:посмотреть|прочитать)|покажите) текст|'
+            r'что (?:написано|сказано|говорится) в|о ч[её]м (?:говорится|сказано|написано) в|'
+            r'какое (?:правило|требование) (?:установлено|содержится|описано) в)')
+    locate = (r'(?:в каком (?:регламенте|документе) (?:искать|смотреть)|'
+              r'какой (?:регламент|документ) (?:содержит|применить к вопросу о))')
+    text = strip_polite_intro(query).strip()
+    for prefix, suffix in ((read, title), (locate, r'(?:\?\s*покажите (?:сам пункт|его текст))?')):
+        match = re.fullmatch(prefix + ' ' + point + suffix + r'[?!.]?', text, re.I)
+        if match:
+            return match['number'], match.groupdict().get('title') or ''
+    return None
 
 
 def scoped_quotation(query):
@@ -773,10 +781,37 @@ class SearchIndex:
                 return [candidate]
         return []
 
+    @staticmethod
+    def _paraphrased_provision(text):
+        # Map the question to the wording of a duty, preserving the spending purpose.
+        # An approval, amount, source of financing or different budget is a separate question.
+        budget = re.fullmatch(
+            r'(?:кто (?:контролирует|ведет|управляет|отвечает за)|'
+            r'чья ответственность\s*[—–:-]\s*управление) '
+            r'бюджет(?:ом)?(?:,? (?:выделенн(?:ый|ым)|заложенн(?:ый|ым)))? '
+            r'на (?:проектные )?риски(?: (?:в проекте(?: иб)?|проекта))?', text)
+        if budget:
+            return r'за (?:управление бюджетом|контроль бюджета) на (?:проектные )?риски отвечает (?P<answer>[^.]+)\.'
+
+        # Binding the negative to the author (not the action or the recipient) is
+        # essential. Require the responding actor on the consequence side as well.
+        negative_creator = re.fullmatch(
+            r'(?:если )?(?:заявку(?: на пресейл)? (?:создал|оформил) (?:сотрудник, который )?'
+            r'|автор заявки |заявка (?:была )?(?:создана|оформлена) )'
+            r'не (?:является )?(?P<role>[a-z]{2,5})(?P<scope> дирекции иб)?[.,]\s*'
+            r'(?:что (?:делает|должна сделать)|как (?:поступает|действует)) '
+            r'(?:первая линия|сотрудник (?:первой|1(?:-й)?) линии)', text)
+        if negative_creator:
+            role = re.escape(negative_creator['role'])
+            scope = ' дирекции иб' if negative_creator['scope'] else r'(?: дирекции иб)?'
+            return (r'если заявка (?:была )?(?:создана|оформлена) не ' + role + scope
+                    + r', (?:то )?(?P<answer>сотрудник (?:1(?:-й)?|первой) линии [^.]+)\.')
+        return ''
+
     def matching_provision(self, question, document_ids):
         """Find a unique full provision by its condition, assigned duty, or actor's action."""
-        text = ' '.join(question.casefold().replace('ё', 'е').split()).strip(' ?!')
-        text = re.sub(r'^(?:в технической дирекции|в дбрцт|в проекте (?:дирекции )?иб|на пресейле иб)[.:,]? ', '', text)
+        text = ' '.join(strip_polite_intro(question).casefold().replace('ё', 'е').split()).strip(' ?!')
+        text = re.sub(r'^(?:в технической дирекции|в дирекции иб|в дбрцт|в проекте (?:дирекции )?иб|на пресейле иб)[.:,]? ', '', text)
         text = re.sub(r'^хочу сверить роли[.:] ', '', text)
         duty = re.fullmatch(r'(?:кому поручена задача [«"](.+?)[»"]|'
                             r'кто отвечает (?:именно )?за (.+?)(?: и как называется его роль)?|'
@@ -786,7 +821,10 @@ class SearchIndex:
         action = re.fullmatch(r'кто (?:из участников )?(.+?)(?: по нашему процессу)?', text)
         waiting = re.fullmatch(r'([а-яa-z-]+) (?:уже )?(?:один |1 )?рабочий день ждет ответа ([а-я-]+)\. '
                                r'кого (?:можно|может) (?:привлечь|подключить)', text)
-        if duty:
+        paraphrase = self._paraphrased_provision(text)
+        if paraphrase:
+            pattern = paraphrase
+        elif duty:
             subject = next(value for value in duty.groups() if value)
             pattern = 'за ' + re.escape(subject) + r' отвечает (?P<answer>.+?)\.'
         elif trigger:

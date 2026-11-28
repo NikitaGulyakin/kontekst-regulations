@@ -320,7 +320,10 @@ def run_search(question, status_filter, department='all', limit=5, include_cover
             result['page'] = page
             result['department'] = detect_department(document['title'] + ' ' + result['name'])
             result.update({key: document[key] for key in ('title', 'version', 'status', 'effective_from', 'effective_until', 'owner', 'source_url', 'original_available')})
-        results = diversify_departments(results, limit) if department == 'all' else results
+        # A display limit must not hide that the same point exists in other departments.
+        # The chat payload resolves ambiguity from all exact matches and slices its visible list.
+        if department == 'all' and not (point and include_coverage):
+            results = diversify_departments(results, limit)
         if (allow_unscoped_assignment and department == 'all' and model_candidates and results and not literal_request
                 and not any(hit.get('shared_assignment') for hit in results)
                 and os.environ.get('ASSISTANT_EXTRACTIVE_QWEN') == '1'):

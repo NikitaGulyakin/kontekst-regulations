@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 
 import local_model
-from retrieval import SearchIndex
+from retrieval import SearchIndex, requested_point
 
 
 class MatchedProvisionTests(unittest.TestCase):
@@ -38,6 +38,39 @@ class MatchedProvisionTests(unittest.TestCase):
         self.assertEqual(hit['additional_condition'],'и монтаж')
         self.assertEqual(hit['matched_answer'],'руководитель согласует общий срок')
         self.assertEqual(hit['citations'][0]['quote'],rule)
+
+    def test_budget_assignment_requires_same_spending_purpose_and_unique_role(self):
+        rule = '8.2. За управление бюджетом на риски отвечает куратор проекта.'
+        index = SearchIndex([{'id': 'a', 'name': 'Отдел', 'text': rule}])
+        hit, = index.matching_provision('Кто контролирует бюджет, выделенный на риски?', {'a'})
+        self.assertEqual(hit['matched_answer'], 'куратор проекта')
+        self.assertEqual(hit['literal_excerpt'], rule)
+        for query in ('Кто утверждает бюджет на риски?', 'Кто ведет бюджет на закупки?',
+                      'Кто контролирует бюджет на риски и материалы?'):
+            self.assertFalse(index.matching_provision(query, {'a'}), query)
+        multiple = SearchIndex([{'id': 'a', 'name': 'Отдел', 'text': rule +
+                                '\n\n8.3. За контроль бюджета на риски отвечает контролер.'}])
+        self.assertFalse(multiple.matching_provision('Кто контролирует бюджет на риски?', {'a'}))
+
+    def test_creator_condition_preserves_negation_scope_and_acting_role(self):
+        rule = '7.3. Если заявка была создана не BDM Дирекции ИБ, то сотрудник 1 линии закрывает карточку.'
+        index = SearchIndex([{'id': 'a', 'name': 'Пресейл', 'text': rule}])
+        query = 'Автор заявки не BDM. Что делает первая линия?'
+        hit, = index.matching_provision(query, {'a'})
+        self.assertEqual(hit['literal_excerpt'], rule)
+        for other in (query.replace('не BDM', 'BDM'), query.replace('BDM', 'SS'),
+                      query.replace('первая линия', 'куратор'), query.replace('Автор', 'Получатель')):
+            self.assertFalse(index.matching_provision(other, {'a'}), other)
+        unqualified = SearchIndex([{'id': 'a', 'name': 'Отдел', 'text': rule.replace(' Дирекции ИБ', '')}])
+        self.assertFalse(unqualified.matching_provision(query.replace('BDM', 'BDM Дирекции ИБ'), {'a'}))
+
+    def test_point_navigation_preserves_title_and_does_not_answer_other_questions(self):
+        self.assertEqual(requested_point('Подскажите, о чём говорится в п. 8.2?'), ('8.2', ''))
+        self.assertEqual(requested_point('В каком документе искать пункт 8.2?'), ('8.2', ''))
+        self.assertEqual(requested_point('Что говорится в п. 8.2 регламента «Отдел»?'), ('8.2', 'Отдел'))
+        for q in ('Что говорится в п. 8.2 про увольнение?', 'Покажите пункт 8.2 и 9.1',
+                  'Какой документ содержит п. 8.2? Кому написать жалобу?'):
+            self.assertIsNone(requested_point(q), q)
 
     def test_recovery_only_accepts_an_extracted_source_answer(self):
         q='Кто отвечает за сверку планов?'

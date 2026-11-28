@@ -267,6 +267,22 @@ class AppIntegrationTests(unittest.TestCase):
         index = app.SearchIndex([{'id':'one', 'name':'source', 'text':full + '\n\n' + exception}])
         self.assertFalse(index.scoped_employee_rule('При отсутствии согласованной сметы АП вправе начать работы субподрядчиком?'))
 
+    def test_shared_point_clarifies_department_and_resolves_followup(self):
+        for name, title, duty in [('tech', 'Регламент Технической дирекции', 'обновляет план'),
+                                  ('security', 'Регламент Дирекции ИБ', 'проверяет расчёт'),
+                                  ('dbrct', 'Регламент ДБРЦТ', 'подписывает акт')]:
+            self.upload(name + '.txt', '8.2. Руководитель ' + duty + '.', title=title)
+        q = 'О чём говорится в п. 8.2?'
+        status, result = self.search(question=q, limit=3, generate_answer=True, generate_model=True)
+        self.assertEqual(status, 200)
+        self.assertEqual({item['id'] for item in result['clarification']['options']}, {'technical', 'security', 'dbrct'})
+        self.assertEqual(len(result['results']), 3)
+        self.assertNotIn('answer', result)
+        with patch.dict(os.environ, {'ASSISTANT_LOCAL_MODEL': '1'}):
+            _, follow_up = self.search(question=q, department='technical', limit=3, generate_model=True)
+        ref = follow_up['model_answer']['claims'][0]['references'][0]
+        self.assertEqual((ref['point'], ref['quote']), ('8.2', '8.2. Руководитель обновляет план.'))
+
     def test_scoped_quote_requires_original_document_and_exact_point(self):
         phrase = 'Техническая дирекция передаёт расписание дежурному.'
         primary, other = 'Утренний регламент ИБ', 'Вечерний регламент ИБ'
