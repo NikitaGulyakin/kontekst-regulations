@@ -76,11 +76,19 @@ def find(db, question, department, status, clarification=''):
     if not rows:
         return None
     if department=='all':
-        return {'clarification':{'question':'К какому подразделению относится ваш вопрос?',
-                'options':[{'id':i,'label':s} for i,s in [('dbrct','ДБРЦТ'),('technical','Техническая дирекция'),('security','Дирекция ИБ')]]}}
-    r=rows[0]
-    return {'model_answer':dict(status='approved',approval_id=r['id'],method='rule',text=r['body'],point=r['point'],title=r['title'] or r['name'],
-                reviewer=r['reviewer'],approved_at=r['approved_at'],source_url=r['source_url'],document_id=r['document_id'])}
+        prompt = {'question':'К какому подразделению относится ваш вопрос?',
+                  'options':[{'id':i,'label':s} for i,s in [('dbrct','ДБРЦТ'),('technical','Техническая дирекция'),('security','Дирекция ИБ')]]}
+        # Reuse an approval for an unknown department only if the reviewed ticket
+        # itself had no selected department and there are no competing approvals.
+        if len(rows) == 1 and not rows[0]['context'].strip().startswith('Подразделение:'):
+            prompt['approved_for_unknown'] = approved_answer(rows[0])
+        return {'clarification':prompt}
+    return {'model_answer':approved_answer(rows[0])}
+
+
+def approved_answer(row):
+    return dict(status='approved',approval_id=row['id'],method='rule',text=row['body'],point=row['point'],title=row['title'] or row['name'],
+                reviewer=row['reviewer'],approved_at=row['approved_at'],source_url=row['source_url'],document_id=row['document_id'])
 
 def for_request(db, request_id):
     row = db.execute("""SELECT r.question,s.context_key,s.department,s.id FROM quality_supplements s

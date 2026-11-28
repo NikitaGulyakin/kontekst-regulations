@@ -175,6 +175,39 @@ class AppIntegrationTests(unittest.TestCase):
                 self.assertIsNone(find(db,'Кто согласует?','technical','all',clarification))
             self.assertEqual(find(db,'Кто согласует?','technical','all','акт ОПЭ')['model_answer']['text'],'Оператор')
 
+    def test_unknown_department_reuses_approved_rfi_ticket_and_point(self):
+        from quality_supplements import publish
+        question = 'Какое исключение предусмотрено для RFI при использовании бюджетной оценки?'
+        point = '2.4. Бюджетная оценка не может использоваться для подачи в конкурс (за исключением RFI).'
+        _, doc = self.upload('dbrct.txt', point, title='Проектная деятельность ДБРЦТ')
+        _, tech = self.upload('technical.txt', '2.4. Бюджетная оценка не может использоваться для подачи в конкурс.',
+                              title='Техническая дирекция')
+        ticket = 'b' * 32
+        body = 'Для ДБРЦТ исключение для RFI относится к подаче в конкурс.'
+        with app.connect() as db:
+            db.execute("INSERT INTO quality_requests VALUES(?,?,?,'today','accepted')", (ticket,question,''))
+            db.execute("INSERT INTO quality_replies VALUES(?,'abc',?,'today','unverified')", (ticket,body))
+
+        def clarification():
+            status, data = self.search(question=question, department='all')
+            self.assertEqual(status, 200)
+            return data['clarification']
+
+        self.assertNotIn('approved_for_unknown', clarification())
+        with app.connect() as db:
+            publish(db, ticket, doc['document']['id'], '2.4', body, 'Редактор')
+        approved = clarification()['approved_for_unknown']
+        receipt = json.loads(self.request('GET','/api/quality-requests/' + ticket)[1])
+        self.assertEqual(approved, receipt['approved_answer'])
+        self.assertEqual((approved['text'], approved['point'], approved['document_id']),
+                         (body, '2.4', doc['document']['id']))
+        with app.connect() as db:
+            db.execute("INSERT INTO quality_requests VALUES('second',?,?,'today','accepted')",
+                       (question, 'Подразделение: Техническая дирекция'))
+        with app.connect() as db:
+            publish(db, 'second', tech['document']['id'], '2.4', 'Исключение не указано.', 'Редактор')
+        self.assertNotIn('approved_for_unknown', clarification())
+
     def test_public_law_and_corporate_signer_use_separate_sources(self):
         self.upload('contract.txt','2.1. Договор с субподрядчиком подписывает РП.',title='Регламент ДБРЦТ')
         q='Сколько экземпляров трудового договора нужно по закону и кто у нас подписывает его?'

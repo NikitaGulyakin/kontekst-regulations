@@ -727,9 +727,15 @@ function departmentClarification(question, clarification, list) {
   const unknown = element('button', 'secondary-button', 'Не знаю');
   unknown.type = 'button';
   unknown.addEventListener('click', () => {
+    if (clarification.approved_for_unknown) {
+      wrap.remove();
+      $('#results-title').textContent = 'Ответ службы качества';
+      renderModelAnswer(clarification.approved_for_unknown);
+      return;
+    }
     actions.hidden = true;
     wrap.append(element('p', '', 'Ниже приведены найденные варианты с источниками. Если выбрать подразделение не получается, вопрос можно направить в службу качества.'));
-    noResultsActions(question, wrap);
+    noResultsActions(question, wrap, 'all', false, clarificationContext);
   });
   actions.append(unknown);
   wrap.append(actions);
