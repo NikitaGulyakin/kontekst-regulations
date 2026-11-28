@@ -171,6 +171,12 @@ _PRESALE_SCOPE = re.compile(
     r'(?<![-\w])пресейл(?:а|е|у|ом)?(?![-\w])|\bпресейлов\w*\s+(?:деятельност|регламент|процесс)',
     re.I)
 _RFI = re.compile(r'\b(?:rfi|request\s+for\s+information)\b', re.I)
+_BUDGET_BAN = 'бюджетная оценка не может использоваться для подачи в конкурс'
+
+
+def budget_rfi_question(question):
+    return (_RFI.search(question) and re.search(r'бюджетн\w*\s+оценк', question, re.I)
+            and re.search(r'исключени|подач\w*\s+в\s+конкурс', question, re.I))
 
 
 def security_presale_scope(question, department):
@@ -311,6 +317,15 @@ def run_search(question, status_filter, department='all', limit=5, include_cover
                     if _RFI.search(hit['literal_excerpt']) and key not in seen:
                         seen.add(key)
                         results.append(dict(hit, candidate_only=True))
+            if not results and department == 'technical' and budget_rfi_question(question):
+                # Cite the complete numbered provision, including unnumbered continuations.
+                # An omission in this provision says nothing about other processes.
+                budget_rules = index.point_hits(None, searched_ids, _BUDGET_BAN)
+                unique = {(hit['document_id'], hit['literal_excerpt']): hit for hit in budget_rules}
+                if len(unique) == 1:
+                    hit = next(iter(unique.values()))
+                    if not _RFI.search(hit['literal_excerpt']):
+                        results = [dict(hit, budget_rule_without_rfi=True)]
         else:
             shared = index.shared_assignment(question) if model_candidates and department == 'all' else []
             intake = index.intake_deadline() if department == 'security' and asks_calendar_intake(question) else []
@@ -429,6 +444,10 @@ def ranked_results(index, metadata, question, department, search_limit):
                     merged.append(item)
         results = merged[:search_limit]
     if department == 'all' and not literal:
+        if budget_rfi_question(question):
+            provisions = index.submission_candidates(question, search_limit)
+            if len({detect_department(metadata[h['document_id']][0]['title']) for h in provisions}) > 1:
+                return provisions
         alternatives = index.start_without_estimate(question, search_limit)
         if len({detect_department(metadata[h['document_id']][0]['title']) for h in alternatives}) > 1:
             results = alternatives
@@ -1080,6 +1099,15 @@ class Handler(BaseHTTPRequestHandler):
             payload['results'] = []
             payload['model_answer'] = {'status':'support','method':'rule',
                 'message':'Сообщение не содержит понятного вопроса о процессе. Обратитесь в службу поддержки компании и опишите ситуацию.'}
+            return payload
+        if len(results) == 1 and results[0].get('budget_rule_without_rfi'):
+            citation = results[0]['citations'][0]
+            number, quote = citation['number'], citation['quote']
+            ref = dict(source=1, point=number, citation_index=1, quote=quote)
+            payload['model_answer'] = {'status':'draft', 'method':'rule',
+                'claims':[{'text':f'В п. {number} исключение для RFI не указано. Цитата: «{quote.strip()}»',
+                           'references':[ref]}],
+                'message':' '.join(source_status_warnings('[1]', results))}
             return payload
         if not results and security_presale_scope(question, department) and _RFI.search(question):
             payload['model_answer'] = {'status':'insufficient', 'method':'rule', 'route':'quality',

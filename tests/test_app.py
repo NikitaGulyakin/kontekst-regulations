@@ -70,6 +70,30 @@ class AppIntegrationTests(unittest.TestCase):
     def set_incoming(self, enabled):
         return self.request('POST', '/api/settings/incoming-mail', json.dumps({'enabled': enabled}).encode(), {'Content-Type': 'application/json'})
 
+    def test_rfi_clarification_keeps_the_selected_budget_provision(self):
+        question = 'Какое исключение предусмотрено для RFI при использовании бюджетной оценки?'
+        prohibition = 'Бюджетная оценка не может использоваться для подачи в конкурс, контрактования и определения начальной максимальной цены.'
+        technical = '2.4. При предварительном расчёте используется бюджетная оценка.\n\nВажно! ' + prohibition
+        self.upload('technical.txt', technical, title='Техническая дирекция')
+        self.upload('dbrct.txt', '2.4. ' + prohibition.replace('в конкурс,', 'в конкурс (за исключением RFI),'),
+                    title='Проектная деятельность ДБРЦТ')
+        status, initial = self.search(question=question)
+        self.assertEqual(status, 200)
+        self.assertEqual({o['id'] for o in initial['clarification']['options']}, {'dbrct', 'technical'})
+        status, selected = self.search(question=question, department='technical', generate_model=True)
+        self.assertEqual(status, 200)
+        self.assertEqual([hit['name'] for hit in selected['results']], ['technical.txt'])
+        claim, = selected['model_answer']['claims']
+        self.assertIn(prohibition, claim['text'])
+        self.assertIn('исключение для RFI не указано', claim['text'])
+        ref, = claim['references']
+        hit = selected['results'][ref['source'] - 1]
+        self.assertEqual(ref['point'], '2.4')
+        self.assertEqual(ref['quote'], technical)
+        self.assertEqual(hit['citations'][ref['citation_index'] - 1]['quote'], ref['quote'])
+        self.assertIn(ref['quote'], hit['text'])
+        self.assertFalse(app.run_search('Кто согласует RFI?', 'all', 'technical'))
+
     def test_presale_rfi_does_not_borrow_project_or_other_department_rules(self):
         self.upload('presale.txt', '1.1. ПА готовит предложение.',
                     title='Пресейловая деятельность Дирекции ИБ')
