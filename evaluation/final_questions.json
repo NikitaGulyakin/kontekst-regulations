@@ -1,0 +1,25 @@
+{
+  "description": "Разметка составлена до первого запуска на корпусе. Пустой список означает, что ни в одном из этих документов нет сведений, отвечающих на вопрос; документы вымышлены.",
+  "questions": [
+    {"id":"f01", "category":"ordinary", "question":"Кто бронирует парковочное место для гостя?", "relevant":["guest_parking"]},
+    {"id":"f02", "category":"ordinary", "question":"За сколько дней направить заявку на парковочное место для гостя?", "relevant":["guest_parking"]},
+    {"id":"f03", "category":"ordinary", "question":"Кто утверждает закупку ноутбука?", "relevant":["equipment_purchase"]},
+    {"id":"f04", "category":"ordinary", "question":"Кто оформляет заказ поставщику?", "relevant":["equipment_purchase"]},
+    {"id":"f05", "category":"ordinary", "question":"Кто принимает заявление об исправлении персональных данных?", "relevant":["data_correction"]},
+    {"id":"f06", "category":"ordinary", "question":"Кто изменяет запись после проверки документа?", "relevant":["data_correction"]},
+    {"id":"f07", "category":"ordinary", "question":"Кто согласует даты отпуска?", "relevant":["employee_leave"]},
+    {"id":"f08", "category":"ordinary", "question":"Кто регистрирует согласованное заявление на отпуск?", "relevant":["employee_leave"]},
+    {"id":"f09", "category":"ordinary", "question":"Кто назначает расследование инцидента информационной безопасности?", "relevant":["security_incident"]},
+    {"id":"f10", "category":"ordinary", "question":"Кто утверждает итоговый отчет об инциденте?", "relevant":["security_incident"]},
+    {"id":"f11", "category":"ordinary", "question":"Кто хранит подписанные договоры в архиве?", "relevant":["contract_storage"]},
+    {"id":"f12", "category":"ordinary", "question":"Кто разрешает доступ к архиву?", "relevant":["contract_storage"]},
+    {"id":"f13", "category":"typo", "question":"Кто утверждает закупку ноутбка?", "relevant":["equipment_purchase"]},
+    {"id":"f14", "category":"typo", "question":"Кто согласут даты отпуска сотрудника?", "relevant":["employee_leave"]},
+    {"id":"f15", "category":"absent_action", "question":"Кто отменяет парковочное место для гостя?", "relevant":[]},
+    {"id":"f16", "category":"absent_action", "question":"Кто отклоняет закупку ноутбука?", "relevant":[]},
+    {"id":"f17", "category":"absent_action", "question":"Кто удаляет персональные данные из клиентской системы?", "relevant":[]},
+    {"id":"f18", "category":"absent_action", "question":"Кто отклоняет заявление на отпуск?", "relevant":[]},
+    {"id":"f19", "category":"absent_action", "question":"Кто уничтожает подписанные договоры в архиве?", "relevant":[]},
+    {"id":"f20", "category":"absent_topic", "question":"Кто подписывает приказ о премировании?", "relevant":[]}
+  ]
+}
