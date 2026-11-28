@@ -1,6 +1,0 @@
-(version 1)
-(allow default)
-(deny network*)
-(allow network-outbound (remote ip "localhost:*"))
-(allow network-inbound (local ip "localhost:*"))
-(allow network* (local unix-socket))
